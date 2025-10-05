@@ -134,31 +134,27 @@ def cached_endpoint(ttl=300):
 @app.route('/player-info')
 @cached_endpoint()
 def get_account_info():
+    region = request.args.get('region')
     uid = request.args.get('uid')
 
-    # ✅ Basic validation
+    # Pehle basic validation
     if not uid:
         return jsonify({"error": "Please provide UID."}), 400
 
+    if not region:
+        return jsonify({"error": "Please provide REGION."}), 400
+
     try:
-        # Try all regions automatically
-        for region in SUPPORTED_REGIONS:
-            try:
-                return_data = asyncio.run(GetAccountInformation(uid, "7", region, "/GetPlayerPersonalShow"))
+        # API call
+        return_data = asyncio.run(GetAccountInformation(uid, "7", region, "/GetPlayerPersonalShow"))
 
-                # If nickname or basic info exists, region is valid
-                if "nickname" in return_data or return_data.get("basicInfo", {}).get("nickname"):
-                    formatted_json = json.dumps(return_data, indent=2, ensure_ascii=False)
-                    return formatted_json, 200, {'Content-Type': 'application/json; charset=utf-8'}
-            except Exception:
-                continue
-
-        # If not found in any region
-        return jsonify({"error": "Account not found in any supported region."}), 404
+        # Agar data mila toh usko beautify karke bhejo
+        formatted_json = json.dumps(return_data, indent=2, ensure_ascii=False)
+        return formatted_json, 200, {'Content-Type': 'application/json; charset=utf-8'}
 
     except Exception as e:
-        return jsonify({"error": f"Internal error: {str(e)}"}), 500
-
+        # Agar koi error aaye toh yeh catch karega
+        return jsonify({"error": "Invalid UID or Region. Please check and try again."}), 500
 
 @app.route('/refresh', methods=['GET','POST'])
 def refresh_tokens_endpoint():
