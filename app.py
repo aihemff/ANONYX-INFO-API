@@ -105,81 +105,16 @@ async def GetAccountInformation(uid, unk, region, endpoint):
     region = region.upper()
     if region not in SUPPORTED_REGIONS:
         raise ValueError(f"Unsupported region: {region}")
-
-    # --- Prepare Request ---
     payload = await json_to_proto(json.dumps({'a': uid, 'b': unk}), main_pb2.GetPlayerPersonalShow())
     data_enc = aes_cbc_encrypt(MAIN_KEY, MAIN_IV, payload)
     token, lock, server = await get_token_info(region)
-    headers = {
-        'User-Agent': USERAGENT,
-        'Connection': "Keep-Alive",
-        'Accept-Encoding': "gzip",
-        'Content-Type': "application/octet-stream",
-        'Expect': "100-continue",
-        'Authorization': token,
-        'X-Unity-Version': "2018.4.11f1",
-        'X-GA': "v1 1",
-        'ReleaseVersion': RELEASEVERSION
-    }
-
+    headers = {'User-Agent': USERAGENT, 'Connection': "Keep-Alive", 'Accept-Encoding': "gzip",
+               'Content-Type': "application/octet-stream", 'Expect': "100-continue",
+               'Authorization': token, 'X-Unity-Version': "2018.4.11f1", 'X-GA': "v1 1",
+               'ReleaseVersion': RELEASEVERSION}
     async with httpx.AsyncClient() as client:
-        resp = await client.post(server + endpoint, data=data_enc, headers=headers)
-
-        # Decode player info
-        player_info = decode_protobuf(resp.content, AccountPersonalShow_pb2.AccountPersonalShowInfo)
-        player_json = json.loads(json_format.MessageToJson(player_info))
-
-    # --- Fetch login info to check ban status ---
-    # Reuse the same token to hit login again
-    login_url = "https://loginbp.ggblueshark.com/MajorLogin"
-    login_body = json.dumps({
-        "open_id": uid,
-        "open_id_type": "4",
-        "login_token": token.replace("Bearer ", ""),
-        "orign_platform_type": "4"
-    })
-    login_proto = await json_to_proto(login_body, FreeFire_pb2.LoginReq())
-    login_enc = aes_cbc_encrypt(MAIN_KEY, MAIN_IV, login_proto)
-    async with httpx.AsyncClient() as client:
-        login_resp = await client.post(login_url, data=login_enc, headers=headers)
-        login_decoded = decode_protobuf(login_resp.content, FreeFire_pb2.LoginRes)
-
-    # --- Extract ban info if exists ---
-    ban_info = {}
-    if login_decoded.HasField("blacklist"):
-        reason_code = login_decoded.blacklist.ban_reason
-        duration = login_decoded.blacklist.expire_duration
-        ban_time = login_decoded.blacklist.ban_time
-
-        reason_map = {
-            0: "Unknown",
-            1: "In-Game Auto Detection",
-            2: "Refund Abuse",
-            3: "Other",
-            4: "Skin Modification",
-            2038: "In-Game Auto Detection (New)",
-        }
-
-        ban_info = {
-            "is_banned": reason_code != 0,
-            "reason": reason_map.get(reason_code, "Unknown"),
-            "suspension": duration,
-            "ban_time": ban_time
-        }
-    else:
-        ban_info = {
-            "is_banned": False,
-            "reason": "None",
-            "suspension": 0,
-            "ban_time": 0
-        }
-
-    # --- Merge both data ---
-    player_json["ban_info"] = ban_info
-    player_json["region"] = region
-
-    return player_json
-
+        resp = await client.post(server+endpoint, data=data_enc, headers=headers)
+        return json.loads(json_format.MessageToJson(decode_protobuf(resp.content, AccountPersonalShow_pb2.AccountPersonalShowInfo)))
 
 # === Caching Decorator ===
 def cached_endpoint(ttl=300):
@@ -202,6 +137,7 @@ def get_account_info():
     region = request.args.get('region')
     uid = request.args.get('uid')
 
+    # Pehle basic validation
     if not uid:
         return jsonify({"error": "Please provide UID."}), 400
 
@@ -209,16 +145,16 @@ def get_account_info():
         return jsonify({"error": "Please provide REGION."}), 400
 
     try:
+        # API call
         return_data = asyncio.run(GetAccountInformation(uid, "7", region, "/GetPlayerPersonalShow"))
+
+        # Agar data mila toh usko beautify karke bhejo
         formatted_json = json.dumps(return_data, indent=2, ensure_ascii=False)
         return formatted_json, 200, {'Content-Type': 'application/json; charset=utf-8'}
 
     except Exception as e:
-        import traceback
-        print("ERROR:", e)
-        traceback.print_exc()
-        return jsonify({"error": str(e)}), 500
-
+        # Agar koi error aaye toh yeh catch karega
+        return jsonify({"error": "Invalid UID or Region. Please check and try again."}), 500
 
 @app.route('/refresh', methods=['GET','POST'])
 def refresh_tokens_endpoint():
